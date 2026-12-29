@@ -18,3 +18,4 @@ keystore.properties
 *.jks
 .idea/
 *.iml
+google-services.json
