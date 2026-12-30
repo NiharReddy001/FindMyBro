@@ -26,49 +26,7 @@ data class ConvoyColors(
     val statusStaleFg: Color,
     val statusHazardBg: Color,
     val statusHazardFg: Color,
-) {
-    /**
-     * Legacy dark-only OLED constants preserved temporarily so untouched `feature/hud/`
-     * files compile and stay high-contrast until Block 4 migrates the HUD to [ConvoyTheme.colors].
-     */
-    companion object {
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors.canvasBg in Block 4")
-        val BgPureBlack = Color(0xFF000000)
-
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors.floatingPill in Block 4")
-        val SurfacePill = Color(0xEB111111)
-
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors.surfaceCard in Block 4")
-        val SurfaceSolid = Color(0xFF111111)
-
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors in Block 4")
-        val SurfacePressed = Color(0xFF1C1C1E)
-
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors.borderHairline in Block 4")
-        val BorderHairline = Color(0xFF262626)
-
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors.borderHairline in Block 4")
-        val BorderStrong = Color(0xFF444444)
-
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors.textPrimary in Block 4")
-        val TextPrimary = Color(0xFFFFFFFF)
-
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors.textSecondary in Block 4")
-        val TextSecondary = Color(0xFF8E8E93)
-
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors.textSecondary in Block 4")
-        val TextMuted = Color(0xFF6E6E73)
-
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors.statusLive in Block 4")
-        val StatusLive = Color(0xFF30D158)
-
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors.statusStaleFg in Block 4")
-        val StatusStale = Color(0xFFFFB020)
-
-        @Deprecated("Legacy dark-only token; migrate to ConvoyTheme.colors.statusHazardFg in Block 4")
-        val StatusHazard = Color(0xFFFF3B30)
-    }
-}
+)
 
 val LightConvoyColors = ConvoyColors(
     canvasBg = Color(0xFFF8F9FA),
