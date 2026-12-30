@@ -23,9 +23,10 @@
 - **Manifest entries (unchanged from `dc923d4`):**
   - Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `POST_NOTIFICATIONS`
   - Service: `.core.location.LocationForegroundService` (`android:exported="false"`, `android:foregroundServiceType="location"`)
-- **Contract / Wire Follow-Ups Before Live Server Testing:**
-  - `docs/ARCHITECTURE.md` is not present in the repository (also absent on prior branches) and `docs/PROTOCOL.md` ends at line 27 after `POST /v1/rooms`.
-  - **Envelope mismatch between Go server (`server/README.md`) and Android transport (`data/transport/ConvoyWireProtocol.kt`):** Go server emits `telemetry_update` / `signal_broadcast` / `rider_joined` / `presence_update` with `roomCode` + `serverTimeMs` + `leaderId`, whereas `ConvoyWireProtocol.kt` expects `telemetry` / `signal` / `room_snapshot` (`leaderRiderId`) with `timestampMs`. Align those before end-to-end Live Server mode testing (Demo Mode using `FakeConvoyTransport` works completely offline right now).
+- **Contract / Wire Alignment (Go server is single source of truth):**
+  - `docs/PROTOCOL.md` completed with the full REST, WebSocket, and Redis schema matching `server/internal/protocol/types.go` and `server/internal/server/ws.go`.
+  - Android `ConvoyWireProtocol.kt`, `ConvoyRoomReducer.kt`, and `OkHttpWebSocketTransport.kt` aligned to decode Go's `room_snapshot` (top-level `serverTimeMs`, `leaderId`, nested `riders[].telemetry`), `telemetry_update`, `signal_broadcast`, `rider_joined`, `rider_left`, `presence_update`, `pong`, and `error`, and to log unknown/malformed frames via `android.util.Log.w("ConvoyWS", ...)`.
+  - `server/cmd/sim-rider/main.go` updated to send nested `payload` envelopes (`speedMps`, `batteryPercent`, `isEcoThermal`, `timestampMs`, signal `type`) and log server `error` frames.
 - **Audio / Foreground Service Notes:**
   - `LocationForegroundService` calls `Service.startForeground` / `stopForeground` directly to stay compatible with locked `androidx.core:core-ktx:1.10.1`.
   - `ConvoyAudioCueManager` uses `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`, `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE`, `CONTENT_TYPE_SONIFICATION`, and a `2000ms` watchdog release. No HFP/SCO APIs are used.

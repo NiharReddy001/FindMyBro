@@ -1,5 +1,6 @@
 package com.nihar.convoy.data.transport
 
+import android.util.Log
 import com.nihar.convoy.core.model.ConnectionHealth
 import com.nihar.convoy.core.model.ConvoyConstants
 import com.nihar.convoy.core.model.ConvoyRoom
@@ -52,6 +53,7 @@ class OkHttpWebSocketTransport(
     private val backoff: ReconnectBackoff = ReconnectBackoff(),
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val warnLogger: (String) -> Unit = { msg -> runCatching { Log.w(WS_LOG_TAG, msg) } },
 ) : ConvoyTransport {
 
     private val lock = Any()
@@ -289,9 +291,11 @@ class OkHttpWebSocketTransport(
         val frame = try {
             ConvoyWireCodec.decodeServerFrame(rawText, json)
         } catch (e: SerializationException) {
+            warnLogger("Malformed WebSocket frame: ${e.message} | raw=$rawText")
             emitError(TransportError.Serialization("Malformed WebSocket frame: ${e.message}", e))
             return
         } catch (e: IllegalArgumentException) {
+            warnLogger("Invalid WebSocket JSON: ${e.message} | raw=$rawText")
             emitError(TransportError.Serialization("Invalid WebSocket JSON: ${e.message}", e))
             return
         }
@@ -300,60 +304,145 @@ class OkHttpWebSocketTransport(
         when (frame) {
             is ServerFrame.RoomSnapshot -> {
                 val snapshot = frame.snapshot
-                leaderRiderId = snapshot.leaderRiderId ?: leaderRiderId
-                val telemetryMap = snapshot.riders.associate { it.riderId to it.toDomain() }
+                val effectiveTimeMs = frame.serverTimeMs.takeIf { it > 0L } ?: now
+                leaderRiderId = snapshot.leaderId.ifBlank { null } ?: leaderRiderId
+                val ridersWithTelemetry = snapshot.riders.filter { it.telemetry != null }
+                val telemetryMap = ridersWithTelemetry.associate { state ->
+                    val rawTel = state.telemetry!!.toDomain()
+                    val tel = if (rawTel.timestampMs > 0L) {
+                        rawTel
+                    } else {
+                        rawTel.copy(timestampMs = state.lastSeenMs.takeIf { it > 0L } ?: effectiveTimeMs)
+                    }
+                    state.riderId to tel
+                }
+                val presenceOverrides = ridersWithTelemetry.associate { state ->
+                    state.riderId to state.presence.toDomain()
+                }
                 val latestSig = snapshot.latestSignal?.toDomain()
                 updateRoom { current ->
                     val riders = ConvoyRoomReducer.rebuildRiders(
                         telemetryByRiderId = telemetryMap,
                         selfRiderId = current.session.riderId,
                         leaderRiderId = leaderRiderId,
-                        nowMs = snapshot.serverTimeMs.takeIf { it > 0L } ?: now,
+                        nowMs = effectiveTimeMs,
+                        presenceOverrides = presenceOverrides,
                     )
+                    val spread = if (snapshot.spreadMeters > 0.0) {
+                        snapshot.spreadMeters
+                    } else {
+                        GeoMath.convoySpreadMeters(telemetryMap.values)
+                    }
                     current.copy(
-                        roomCode = snapshot.roomCode,
+                        roomCode = snapshot.roomCode.ifBlank { current.roomCode },
                         riders = riders,
                         latestSignal = latestSig ?: current.latestSignal,
-                        spreadMeters = GeoMath.convoySpreadMeters(telemetryMap.values),
-                        serverTimeMs = snapshot.serverTimeMs,
+                        spreadMeters = spread,
+                        serverTimeMs = frame.serverTimeMs.takeIf { it > 0L } ?: current.serverTimeMs,
                     )
                 }
             }
-            is ServerFrame.Telemetry -> {
+            is ServerFrame.TelemetryUpdate -> {
+                if (frame.isLeader) {
+                    leaderRiderId = frame.telemetry.riderId
+                }
+                val effectiveTimeMs = frame.serverTimeMs.takeIf { it > 0L } ?: now
                 updateRoom { current ->
                     ConvoyRoomReducer.applyTelemetry(
                         current = current,
                         incoming = frame.telemetry,
-                        nowMs = now,
+                        nowMs = effectiveTimeMs,
                         leaderRiderId = leaderRiderId,
+                        presenceOverride = frame.presence,
+                        spreadMetersOverride = frame.spreadMeters.takeIf { it > 0.0 },
+                    ).copy(
+                        serverTimeMs = frame.serverTimeMs.takeIf { it > 0L } ?: current.serverTimeMs,
                     )
                 }
             }
-            is ServerFrame.Signal -> {
-                updateRoom { it.copy(latestSignal = frame.signal) }
+            is ServerFrame.SignalBroadcast -> {
+                updateRoom { current ->
+                    current.copy(
+                        latestSignal = frame.signal,
+                        serverTimeMs = frame.serverTimeMs.takeIf { it > 0L } ?: current.serverTimeMs,
+                    )
+                }
                 _signals.tryEmit(frame.signal)
             }
+            is ServerFrame.RiderJoined -> {
+                val joined = frame.rider
+                if (joined.isLeader) {
+                    leaderRiderId = joined.riderId
+                }
+                val rawTel = joined.telemetry?.toDomain()
+                if (rawTel != null) {
+                    val effectiveTimeMs = frame.serverTimeMs.takeIf { it > 0L } ?: now
+                    val tel = if (rawTel.timestampMs > 0L) {
+                        rawTel
+                    } else {
+                        rawTel.copy(timestampMs = joined.lastSeenMs.takeIf { it > 0L } ?: effectiveTimeMs)
+                    }
+                    updateRoom { current ->
+                        ConvoyRoomReducer.applyTelemetry(
+                            current = current,
+                            incoming = tel,
+                            nowMs = effectiveTimeMs,
+                            leaderRiderId = leaderRiderId,
+                            presenceOverride = joined.presence.toDomain(),
+                        ).copy(
+                            serverTimeMs = frame.serverTimeMs.takeIf { it > 0L } ?: current.serverTimeMs,
+                        )
+                    }
+                } else {
+                    updateRoom { current ->
+                        current.copy(
+                            serverTimeMs = frame.serverTimeMs.takeIf { it > 0L } ?: current.serverTimeMs,
+                        )
+                    }
+                }
+            }
             is ServerFrame.RiderLeft -> {
+                leaderRiderId = frame.newLeaderId?.ifBlank { null }
+                    ?: leaderRiderId.takeUnless { it == frame.riderId }
                 updateRoom { current ->
                     ConvoyRoomReducer.removeRider(
                         current = current,
                         riderId = frame.riderId,
                         nowMs = now,
+                        leaderRiderIdOverride = leaderRiderId,
+                        spreadMetersOverride = frame.spreadMeters.takeIf { it > 0.0 },
+                    ).copy(
+                        serverTimeMs = frame.serverTimeMs.takeIf { it > 0L } ?: current.serverTimeMs,
+                    )
+                }
+            }
+            is ServerFrame.PresenceUpdate -> {
+                updateRoom { current ->
+                    ConvoyRoomReducer.applyPresenceUpdate(
+                        current = current,
+                        riderId = frame.riderId,
+                        status = frame.status,
+                    ).copy(
+                        serverTimeMs = frame.serverTimeMs.takeIf { it > 0L } ?: current.serverTimeMs,
                     )
                 }
             }
             is ServerFrame.Pong -> {
-                updateRoom { it.copy(serverTimeMs = frame.serverTimeMs) }
+                updateRoom { it.copy(serverTimeMs = frame.pongServerTimeMs) }
             }
             is ServerFrame.ServerError -> {
+                val msg = frame.code?.let { "[$it] ${frame.message}" } ?: frame.message
+                warnLogger("Server error frame: $msg")
                 emitError(
                     TransportError.Server(
                         statusCode = 0,
-                        message = frame.code?.let { "[$it] ${frame.message}" } ?: frame.message,
+                        message = msg,
                     ),
                 )
             }
-            is ServerFrame.Unknown -> Unit
+            is ServerFrame.Unknown -> {
+                warnLogger("Unknown WebSocket frame type '${frame.type}': ${frame.raw}")
+            }
         }
     }
 
@@ -549,7 +638,23 @@ class OkHttpWebSocketTransport(
     private fun <T> failure(error: TransportError): Result<T> =
         Result.failure(TransportException(error))
 
+    /**
+     * Seeds room state directly for JVM unit tests without opening a network socket.
+     */
+    internal fun seedRoomStateForTest(session: RoomSession) {
+        synchronized(lock) {
+            activeSession = session
+            leaderRiderId = if (session.isLeader) session.riderId else leaderRiderId
+            _roomState.value = ConvoyRoom(
+                roomCode = session.roomCode,
+                session = session,
+                connectionHealth = ConnectionHealth.CONNECTED,
+            )
+        }
+    }
+
     companion object {
+        private const val WS_LOG_TAG = "ConvoyWS"
         private const val NORMAL_CLOSURE_CODE = 1000
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 

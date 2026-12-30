@@ -2,6 +2,7 @@ package com.nihar.convoy.data.transport
 
 import com.nihar.convoy.core.model.ConvoyRoom
 import com.nihar.convoy.core.model.GeoMath
+import com.nihar.convoy.core.model.PresenceStatus
 import com.nihar.convoy.core.model.RiderState
 import com.nihar.convoy.core.model.RiderTelemetry
 
@@ -15,6 +16,7 @@ internal object ConvoyRoomReducer {
         selfRiderId: String,
         leaderRiderId: String?,
         nowMs: Long,
+        presenceOverrides: Map<String, PresenceStatus> = emptyMap(),
     ): Map<String, RiderState> {
         val selfTelemetry = telemetryByRiderId[selfRiderId]
         return telemetryByRiderId.mapValues { (riderId, telemetry) ->
@@ -43,7 +45,7 @@ internal object ConvoyRoomReducer {
                 telemetry = telemetry,
                 isLeader = leaderRiderId != null && riderId == leaderRiderId,
                 isSelf = isSelf,
-                presence = telemetry.presenceAt(nowMs),
+                presence = presenceOverrides[riderId] ?: telemetry.presenceAt(nowMs),
                 distanceFromSelfMeters = distance,
                 bearingFromSelfDeg = bearing,
             )
@@ -55,41 +57,63 @@ internal object ConvoyRoomReducer {
         incoming: RiderTelemetry,
         nowMs: Long,
         leaderRiderId: String? = current.riders.values.firstOrNull { it.isLeader }?.riderId,
+        presenceOverride: PresenceStatus? = null,
+        spreadMetersOverride: Double? = null,
     ): ConvoyRoom {
         val telemetryMap = current.riders.mapValues { it.value.telemetry }.toMutableMap()
         telemetryMap[incoming.riderId] = incoming
+        val presenceOverrides = current.riders.mapValues { it.value.presence }.toMutableMap()
+        if (presenceOverride != null) {
+            presenceOverrides[incoming.riderId] = presenceOverride
+        } else {
+            presenceOverrides.remove(incoming.riderId)
+        }
         val riders = rebuildRiders(
             telemetryByRiderId = telemetryMap,
             selfRiderId = current.session.riderId,
             leaderRiderId = leaderRiderId,
             nowMs = nowMs,
+            presenceOverrides = presenceOverrides,
         )
         return current.copy(
             riders = riders,
-            spreadMeters = GeoMath.convoySpreadMeters(telemetryMap.values),
+            spreadMeters = spreadMetersOverride ?: GeoMath.convoySpreadMeters(telemetryMap.values),
         )
+    }
+
+    fun applyPresenceUpdate(
+        current: ConvoyRoom,
+        riderId: String,
+        status: PresenceStatus,
+    ): ConvoyRoom {
+        val existing = current.riders[riderId] ?: return current
+        val updated = current.riders.toMutableMap()
+        updated[riderId] = existing.copy(presence = status)
+        return current.copy(riders = updated)
     }
 
     fun removeRider(
         current: ConvoyRoom,
         riderId: String,
         nowMs: Long,
+        leaderRiderIdOverride: String? = null,
+        spreadMetersOverride: Double? = null,
     ): ConvoyRoom {
-        val telemetryMap = current.riders
-            .filterKeys { it != riderId }
-            .mapValues { it.value.telemetry }
-        val leaderId = current.riders.values
-            .firstOrNull { it.isLeader && it.riderId != riderId }
-            ?.riderId
+        val remaining = current.riders.filterKeys { it != riderId }
+        val telemetryMap = remaining.mapValues { it.value.telemetry }
+        val presenceOverrides = remaining.mapValues { it.value.presence }
+        val leaderId = leaderRiderIdOverride
+            ?: remaining.values.firstOrNull { it.isLeader }?.riderId
         val riders = rebuildRiders(
             telemetryByRiderId = telemetryMap,
             selfRiderId = current.session.riderId,
             leaderRiderId = leaderId,
             nowMs = nowMs,
+            presenceOverrides = presenceOverrides,
         )
         return current.copy(
             riders = riders,
-            spreadMeters = GeoMath.convoySpreadMeters(telemetryMap.values),
+            spreadMeters = spreadMetersOverride ?: GeoMath.convoySpreadMeters(telemetryMap.values),
         )
     }
 }

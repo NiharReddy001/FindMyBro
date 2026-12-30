@@ -1,5 +1,6 @@
 package com.nihar.convoy.data.transport
 
+import com.nihar.convoy.core.model.PresenceStatus
 import com.nihar.convoy.core.model.QuickSignal
 import com.nihar.convoy.core.model.RiderTelemetry
 import com.nihar.convoy.core.model.RoomSession
@@ -186,6 +187,44 @@ data class QuickSignalWire(
 }
 
 @Serializable
+enum class PresenceStatusWire {
+    @SerialName("LIVE")
+    LIVE,
+
+    @SerialName("STALE")
+    STALE,
+
+    @SerialName("LOST")
+    LOST,
+    ;
+
+    fun toDomain(): PresenceStatus = when (this) {
+        LIVE -> PresenceStatus.LIVE
+        STALE -> PresenceStatus.STALE
+        LOST -> PresenceStatus.LOST
+    }
+
+    companion object {
+        fun fromDomain(status: PresenceStatus): PresenceStatusWire = when (status) {
+            PresenceStatus.LIVE -> LIVE
+            PresenceStatus.STALE -> STALE
+            PresenceStatus.LOST -> LOST
+        }
+    }
+}
+
+@Serializable
+data class RiderStateWire(
+    val riderId: String,
+    val callsign: String,
+    val isLeader: Boolean = false,
+    val presence: PresenceStatusWire = PresenceStatusWire.LIVE,
+    val joinedAtMs: Long = 0L,
+    val lastSeenMs: Long = 0L,
+    val telemetry: RiderTelemetryWire? = null,
+)
+
+@Serializable
 data class LeavePayloadWire(
     val roomCode: String,
     val riderId: String,
@@ -194,16 +233,42 @@ data class LeavePayloadWire(
 @Serializable
 data class RoomSnapshotWire(
     val roomCode: String,
-    val serverTimeMs: Long,
-    val leaderRiderId: String? = null,
-    val riders: List<RiderTelemetryWire> = emptyList(),
+    val leaderId: String = "",
+    val spreadMeters: Double = 0.0,
+    val riders: List<RiderStateWire> = emptyList(),
     val latestSignal: QuickSignalWire? = null,
+)
+
+@Serializable
+data class TelemetryUpdateWire(
+    val telemetry: RiderTelemetryWire,
+    val presence: PresenceStatusWire = PresenceStatusWire.LIVE,
+    val isLeader: Boolean = false,
+    val lastSeenMs: Long = 0L,
+    val spreadMeters: Double = 0.0,
+)
+
+@Serializable
+data class RiderJoinedWire(
+    val rider: RiderStateWire,
 )
 
 @Serializable
 data class RiderLeftWire(
     val riderId: String,
-    val roomCode: String? = null,
+    val callsign: String = "",
+    val reason: String = "",
+    val newLeaderId: String? = null,
+    val spreadMeters: Double = 0.0,
+)
+
+@Serializable
+data class PresenceUpdateWire(
+    val riderId: String,
+    val callsign: String = "",
+    val status: PresenceStatusWire,
+    val previousStatus: PresenceStatusWire? = null,
+    val lastSeenMs: Long = 0L,
 )
 
 @Serializable
@@ -220,7 +285,9 @@ data class WsErrorWire(
 @Serializable
 data class WsEnvelope(
     val type: String,
-    val timestampMs: Long = 0L,
+    val roomCode: String? = null,
+    val serverTimeMs: Long? = null,
+    val timestampMs: Long? = null,
     val payload: JsonObject? = null,
 )
 
@@ -260,58 +327,85 @@ sealed interface ClientFrame {
 }
 
 sealed interface ServerFrame {
-    val timestampMs: Long
+    val serverTimeMs: Long
 
     data class RoomSnapshot(
         val snapshot: RoomSnapshotWire,
-        override val timestampMs: Long,
+        val roomCode: String? = null,
+        override val serverTimeMs: Long,
     ) : ServerFrame
 
-    data class Telemetry(
+    data class TelemetryUpdate(
         val telemetry: RiderTelemetry,
-        override val timestampMs: Long,
+        val presence: PresenceStatus,
+        val isLeader: Boolean,
+        val lastSeenMs: Long,
+        val spreadMeters: Double,
+        override val serverTimeMs: Long,
     ) : ServerFrame
 
-    data class Signal(
+    data class SignalBroadcast(
         val signal: QuickSignal,
-        override val timestampMs: Long,
+        override val serverTimeMs: Long,
+    ) : ServerFrame
+
+    data class RiderJoined(
+        val rider: RiderStateWire,
+        override val serverTimeMs: Long,
     ) : ServerFrame
 
     data class RiderLeft(
         val riderId: String,
-        val roomCode: String?,
-        override val timestampMs: Long,
+        val callsign: String,
+        val reason: String,
+        val newLeaderId: String?,
+        val spreadMeters: Double,
+        override val serverTimeMs: Long,
+    ) : ServerFrame
+
+    data class PresenceUpdate(
+        val riderId: String,
+        val callsign: String,
+        val status: PresenceStatus,
+        val previousStatus: PresenceStatus?,
+        val lastSeenMs: Long,
+        override val serverTimeMs: Long,
     ) : ServerFrame
 
     data class Pong(
-        val serverTimeMs: Long,
-        override val timestampMs: Long,
+        val pongServerTimeMs: Long,
+        override val serverTimeMs: Long,
     ) : ServerFrame
 
     data class ServerError(
         val code: String?,
         val message: String,
-        override val timestampMs: Long,
+        override val serverTimeMs: Long,
     ) : ServerFrame
 
     data class Unknown(
         val type: String,
         val raw: String,
-        override val timestampMs: Long,
+        override val serverTimeMs: Long,
     ) : ServerFrame
 }
 
 const val TYPE_ROOM_SNAPSHOT: String = "room_snapshot"
 const val TYPE_TELEMETRY: String = "telemetry"
+const val TYPE_TELEMETRY_UPDATE: String = "telemetry_update"
 const val TYPE_SIGNAL: String = "signal"
+const val TYPE_SIGNAL_BROADCAST: String = "signal_broadcast"
+const val TYPE_RIDER_JOINED: String = "rider_joined"
 const val TYPE_RIDER_LEFT: String = "rider_left"
+const val TYPE_PRESENCE_UPDATE: String = "presence_update"
 const val TYPE_PING: String = "ping"
 const val TYPE_PONG: String = "pong"
 const val TYPE_LEAVE: String = "leave"
 const val TYPE_ERROR: String = "error"
 
 /**
- * Encodes outgoing [ClientFrame]s and decodes incoming WebSocket JSON envelopes.
+ * Encodes outgoing [ClientFrame]s and decodes incoming WebSocket JSON envelopes
+ * matching the Go server contract in `server/internal/protocol/types.go`.
  */
 object ConvoyWireCodec {
     fun encodeClientFrame(frame: ClientFrame, json: Json = ConvoyJson): String {
@@ -338,26 +432,41 @@ object ConvoyWireCodec {
     fun decodeServerFrame(raw: String, json: Json = ConvoyJson): ServerFrame {
         val envelope = json.decodeFromString<WsEnvelope>(raw)
         val payload = envelope.payload
+        val serverTimeMs = envelope.serverTimeMs ?: envelope.timestampMs ?: 0L
         return when (envelope.type) {
             TYPE_ROOM_SNAPSHOT -> {
                 val obj = requirePayload(envelope.type, payload)
                 ServerFrame.RoomSnapshot(
                     snapshot = json.decodeFromJsonElement<RoomSnapshotWire>(obj),
-                    timestampMs = envelope.timestampMs,
+                    roomCode = envelope.roomCode,
+                    serverTimeMs = serverTimeMs,
                 )
             }
-            TYPE_TELEMETRY -> {
+            TYPE_TELEMETRY_UPDATE -> {
                 val obj = requirePayload(envelope.type, payload)
-                ServerFrame.Telemetry(
-                    telemetry = json.decodeFromJsonElement<RiderTelemetryWire>(obj).toDomain(),
-                    timestampMs = envelope.timestampMs,
+                val update = json.decodeFromJsonElement<TelemetryUpdateWire>(obj)
+                ServerFrame.TelemetryUpdate(
+                    telemetry = update.telemetry.toDomain(),
+                    presence = update.presence.toDomain(),
+                    isLeader = update.isLeader,
+                    lastSeenMs = update.lastSeenMs,
+                    spreadMeters = update.spreadMeters,
+                    serverTimeMs = serverTimeMs,
                 )
             }
-            TYPE_SIGNAL -> {
+            TYPE_SIGNAL_BROADCAST -> {
                 val obj = requirePayload(envelope.type, payload)
-                ServerFrame.Signal(
+                ServerFrame.SignalBroadcast(
                     signal = json.decodeFromJsonElement<QuickSignalWire>(obj).toDomain(),
-                    timestampMs = envelope.timestampMs,
+                    serverTimeMs = serverTimeMs,
+                )
+            }
+            TYPE_RIDER_JOINED -> {
+                val obj = requirePayload(envelope.type, payload)
+                val joined = json.decodeFromJsonElement<RiderJoinedWire>(obj)
+                ServerFrame.RiderJoined(
+                    rider = joined.rider,
+                    serverTimeMs = serverTimeMs,
                 )
             }
             TYPE_RIDER_LEFT -> {
@@ -365,19 +474,34 @@ object ConvoyWireCodec {
                 val left = json.decodeFromJsonElement<RiderLeftWire>(obj)
                 ServerFrame.RiderLeft(
                     riderId = left.riderId,
-                    roomCode = left.roomCode,
-                    timestampMs = envelope.timestampMs,
+                    callsign = left.callsign,
+                    reason = left.reason,
+                    newLeaderId = left.newLeaderId,
+                    spreadMeters = left.spreadMeters,
+                    serverTimeMs = serverTimeMs,
+                )
+            }
+            TYPE_PRESENCE_UPDATE -> {
+                val obj = requirePayload(envelope.type, payload)
+                val presence = json.decodeFromJsonElement<PresenceUpdateWire>(obj)
+                ServerFrame.PresenceUpdate(
+                    riderId = presence.riderId,
+                    callsign = presence.callsign,
+                    status = presence.status.toDomain(),
+                    previousStatus = presence.previousStatus?.toDomain(),
+                    lastSeenMs = presence.lastSeenMs,
+                    serverTimeMs = serverTimeMs,
                 )
             }
             TYPE_PONG -> {
-                val serverTime = if (payload != null) {
+                val pongTime = if (payload != null) {
                     json.decodeFromJsonElement<PongWire>(payload).serverTimeMs
                 } else {
-                    envelope.timestampMs
+                    serverTimeMs
                 }
                 ServerFrame.Pong(
-                    serverTimeMs = serverTime,
-                    timestampMs = envelope.timestampMs,
+                    pongServerTimeMs = pongTime,
+                    serverTimeMs = serverTimeMs,
                 )
             }
             TYPE_ERROR -> {
@@ -386,13 +510,13 @@ object ConvoyWireCodec {
                 ServerFrame.ServerError(
                     code = err.code,
                     message = err.message,
-                    timestampMs = envelope.timestampMs,
+                    serverTimeMs = serverTimeMs,
                 )
             }
             else -> ServerFrame.Unknown(
                 type = envelope.type,
                 raw = raw,
-                timestampMs = envelope.timestampMs,
+                serverTimeMs = serverTimeMs,
             )
         }
     }
