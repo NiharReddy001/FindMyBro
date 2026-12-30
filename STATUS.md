@@ -1,56 +1,35 @@
 # STATUS.md — FindMyBro2 Execution Ledger
 
 ## Baseline
-- Branch: `wip/aar-37-2`
-- Last known green release build: Hyderabad map tiles verified on device (`com.nihar.convoy`).
+- Branch: `monochrome_oled_convoy_hud` (branched from `wip/aar-37-2`)
+- Last known green release build: `.\gradlew :app:assembleRelease --no-configuration-cache` PASS (R8 minified + lintVitalRelease + signed `app-release.apk`).
 
 ## Stage Progress
 - [x] **Stage 0 — Contract & Models:** `AGENTS.md`, `docs/*.md`, `core/model/**` committed.
 - [x] **Agent 1 — Go + Redis Server (`server/**`):** Complete (`net/http` ServeMux, `coder/websocket`, `go-redis/v9` with `redis.ParseURL`, REST + WS + 15s ping/pong + 5s STALE/LOST sweeper, Dockerfile + `docker-compose.yml`, unit + live WS tests).
-- [ ] **Agent 2 — Location, Thermal & Audio (`core/location/**`, `core/audio/**`):** Pending
-- [ ] **Agent 3 — WS & Fake Transport (`data/**`):** Pending
-- [ ] **Agent 1 — Go + Redis Server (`server/**`):** Pending
 - [x] **Agent 2 — Location, Thermal & Audio (`core/location/**`, `core/audio/**`):** Complete (`GpsFilter`, `ThermalMonitor`/`ThermalPolicy`, `FusedLocationTracker`, `LocationForegroundService`, `ConvoyAudioCueManager`).
 - [x] **Agent 3 — WS & Fake Transport (`data/**`):** Complete (`ConvoyWireProtocol`, `ReconnectBackoff`, `ConvoyRoomReducer`, `OkHttpWebSocketTransport`, `FakeConvoyTransport`).
-- [ ] **Agent 4 — OLED HUD & Lobby UI (`feature/**`, `map_style_dark.json`):** Pending
-- [ ] **Stage 2 — Integrator & Release Gate:** Pending
+- [x] **Agent 4 — OLED HUD & Lobby UI (`feature/**`, `map_style_dark.json`):** Complete (dark no-POI map style, pure `#000000` OLED theme tokens, monochrome 2dp vector icons, `feature/lobby/` with progressive permissions + Dev Demo Mode + non-blocking OEM battery card, `feature/hud/` with 1000ms interpolated directional chevrons + upright callsign pills + edge-clamped off-screen pointers + 6s transient signal banner + tabular 44sp speed/heading pill + right thumb-rail camera mode / RECENTER pill + 4-button bottom quick-signal dock + pure black Rider List sheet with Hold-1.2s-to-Leave bar).
+- [x] **Stage 2 — Integrator & Release Gate:** Complete (`MainActivity.kt` wired Lobby -> HUD with `ConvoyAppViewModel`, `LocationForegroundService` start/bind/stop lifecycle, `ConvoyAudioCueManager` cues & mute, `FLAG_KEEP_SCREEN_ON`, and dark edge-to-edge bars; `res/values/themes.xml` switched to black no-flash Material theme; unit tests + signed release build green).
 
-## Integrator Handoff Notes (Workers Append Required Deps / Permissions Here)
-<<<<<<< HEAD
-- **Gradle dependencies requested:**
-  - *(Agent 3 will list OkHttp + kotlinx-serialization versions)*
-- **Manifest entries requested:**
-  - *(Agent 2 will list `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `POST_NOTIFICATIONS`, `<service>` declaration)*
-- **Agent 1 — Protocol / Server Contract Notes:**
-  - `docs/ARCHITECTURE.md` was not present in the repo and `docs/PROTOCOL.md` ended at line 27 inside `POST /v1/rooms`. WS envelope and event payloads were aligned verbatim with `core/model/ConvoyModels.kt` and `ConvoyConstants.kt` and documented in `server/README.md`.
-  - WS auth accepts `Authorization: Bearer <wsToken>` or `?token=<wsToken>`. Envelope shape: `{ "type", "roomCode", "serverTimeMs", "payload" }` (`telemetry` / `signal` / `leave` / `ping` inbound; `room_snapshot` / `telemetry_update` / `signal_broadcast` / `rider_joined` / `rider_left` / `presence_update` / `pong` / `error` outbound).
-  - Go `1.26` module directive used because `coder/websocket@v1.8.17` and `redis/go-redis/v9@v9.24.1` both require Go `1.26+`.
-- **Verification Results:**
-  - `cd server; go test -race ./...` — PASS (Go 1.27.5 extracted at `C:\Users\salla\.local\go\bin` with MSYS2 `gcc`; `go vet ./...`, race tests across all 6 tested packages, and static `linux/amd64` build all succeeded)
-  - `.\gradlew :app:testDebugUnitTest --no-configuration-cache` — NOT RUN
-=======
-- **Gradle dependencies added (`app/build.gradle.kts`):**
+## Integrator Notes & Known Follow-Ups
+- **Gradle dependencies added (unchanged from `dc923d4`):**
   - Plugin: `id("org.jetbrains.kotlin.plugin.serialization") version "2.4.0"`
   - `com.google.android.gms:play-services-location:21.4.0`
   - `com.squareup.okhttp3:okhttp:5.5.1`
   - `org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0`
   - `testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")`
-  - Baseline untouched: AGP `9.5.3`, `compileSdk 37.2` (`minorApiLevel = 2`), `targetSdk 36`, `maps-compose:10.1.0`, `signingConfigs` / release keystore config.
-- **Manifest entries added (`app/src/main/AndroidManifest.xml`):**
+  - Baseline untouched: AGP `9.5.3`, `compileSdk 37.2` (`minorApiLevel = 2`), `targetSdk 36`, `maps-compose:10.1.0`, `signingConfigs` / release keystore config. Zero new deps added for UI/Lobby/HUD.
+- **Manifest entries (unchanged from `dc923d4`):**
   - Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_COARSE_LOCATION`, `ACCESS_FINE_LOCATION`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_LOCATION`, `POST_NOTIFICATIONS`
   - Service: `.core.location.LocationForegroundService` (`android:exported="false"`, `android:foregroundServiceType="location"`)
-- **Contract / Doc Notes for Agent 1 & Integrator:**
-  - `docs/ARCHITECTURE.md` was absent on both `b0e336b` and `wip/aar-37-2` (`d25ea5d`), and `docs/PROTOCOL.md` in `d25ea5d` was truncated at line 27 after `POST /v1/rooms`.
-  - Branch `android_runtime_engine` was fast-forwarded from `b0e336b` to `wip/aar-37-2` (`d25ea5d`) to pick up Stage 0 models and SDK 37.2 config.
-  - Wire DTOs in `data/transport/ConvoyWireProtocol.kt` strictly use `camelCase` + UTC epoch ms matching `docs/PROTOCOL.md` and `core/model/ConvoyModels.kt`:
-    - REST: `GET /healthz`, `POST /v1/rooms`, `POST /v1/rooms/{roomCode}/join`
-    - WS: `GET /v1/ws?roomCode=<code>` with `Authorization: Bearer <wsToken>` header
-    - Envelope: `{ "type": "...", "timestampMs": <Long>, "payload": { ... } }` (`telemetry`, `signal`, `ping`, `leave` outbound; `room_snapshot`, `telemetry`, `signal`, `rider_left`, `pong`, `error` inbound; unknown types ignored).
+- **Contract / Wire Follow-Ups Before Live Server Testing:**
+  - `docs/ARCHITECTURE.md` is not present in the repository (also absent on prior branches) and `docs/PROTOCOL.md` ends at line 27 after `POST /v1/rooms`.
+  - **Envelope mismatch between Go server (`server/README.md`) and Android transport (`data/transport/ConvoyWireProtocol.kt`):** Go server emits `telemetry_update` / `signal_broadcast` / `rider_joined` / `presence_update` with `roomCode` + `serverTimeMs` + `leaderId`, whereas `ConvoyWireProtocol.kt` expects `telemetry` / `signal` / `room_snapshot` (`leaderRiderId`) with `timestampMs`. Align those before end-to-end Live Server mode testing (Demo Mode using `FakeConvoyTransport` works completely offline right now).
 - **Audio / Foreground Service Notes:**
-  - `LocationForegroundService` calls `Service.startForeground` / `stopForeground` directly to stay compatible with locked `androidx.core:core-ktx:1.10.1` (`ServiceCompat.startForeground` requires `1.12.0+`).
+  - `LocationForegroundService` calls `Service.startForeground` / `stopForeground` directly to stay compatible with locked `androidx.core:core-ktx:1.10.1`.
   - `ConvoyAudioCueManager` uses `AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`, `USAGE_ASSISTANCE_NAVIGATION_GUIDANCE`, `CONTENT_TYPE_SONIFICATION`, and a `2000ms` watchdog release. No HFP/SCO APIs are used.
 - **Verification Results:**
-  - `cd server; go test -race ./...` — NOT RUN
-  - `.\gradlew :app:testDebugUnitTest --no-configuration-cache` — PASS (`26` tests, `0` failures, `0` errors; verified with temporary gitignored `secrets.properties` placeholder removed after run, and local gitignored `app/google-services.json` restored from `b0e336b`)
->>>>>>> android_runtime_engine
-  - `.\gradlew :app:assembleRelease --no-configuration-cache` — NOT RUN
+  - `cd server; go test -race ./...` — PASS (prior Agent 1 verification; `server/**` untouched in this change)
+  - `.\gradlew :app:testDebugUnitTest --no-configuration-cache` — PASS (`35` tests, `0` failures, `0` errors; includes `9` new Lobby/HUD tests)
+  - `.\gradlew :app:assembleRelease --no-configuration-cache` — PASS (`BUILD SUCCESSFUL in 3m 8s`, including `lintVitalRelease`, `minifyReleaseWithR8`, `packageRelease`, `uploadCrashlyticsMappingFileRelease`; verified using temporary copies of gitignored `local.properties`, `secrets.properties`, `keystore.properties`, and `app/google-services.json`, all removed after build).
