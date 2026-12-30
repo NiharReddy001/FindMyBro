@@ -18,9 +18,10 @@ data class PendingLobbyAction(
 data class LobbyUiState(
     val callsign: String = "",
     val roomCode: String = "",
-    val demoModeEnabled: Boolean = true,
+    val demoModeEnabled: Boolean = false,
     val serverUrl: String = DEFAULT_SERVER_URL,
     val isSubmitting: Boolean = false,
+    val isWakingServer: Boolean = false,
     val callsignError: String? = null,
     val roomCodeError: String? = null,
     val serverUrlError: String? = null,
@@ -33,7 +34,7 @@ data class LobbyUiState(
         get() = !isBatteryOptimizationIgnored && !isBatteryCardDismissed
 
     companion object {
-        const val DEFAULT_SERVER_URL: String = "http://10.0.2.2:8080"
+        const val DEFAULT_SERVER_URL: String = "https://YOUR-RENDER-APP.onrender.com"
     }
 }
 

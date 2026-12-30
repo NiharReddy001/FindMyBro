@@ -5,8 +5,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.WindowManager
@@ -16,10 +18,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -37,7 +42,12 @@ import com.nihar.convoy.feature.lobby.LobbyUiState
 import com.nihar.convoy.feature.lobby.LobbyViewModel
 import com.nihar.convoy.feature.lobby.PendingLobbyAction
 import com.nihar.convoy.feature.lobby.hasLocationPermission
-import com.nihar.convoy.ui.theme.FindMyBroTheme
+import com.nihar.convoy.ui.theme.ConvoyTheme
+import com.nihar.convoy.ui.theme.LocalIsDarkTheme
+import com.nihar.convoy.ui.theme.MapThemeMode
+import com.nihar.convoy.ui.theme.ThemePreferenceStore
+import com.nihar.convoy.ui.theme.resolveIsDarkTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,6 +63,7 @@ class ConvoyAppViewModel(application: Application) : AndroidViewModel(applicatio
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     val audioCueManager = ConvoyAudioCueManager(application)
+    val themePreferenceStore = ThemePreferenceStore(application)
 
     private val _activeSession = MutableStateFlow<ActiveConvoySession?>(null)
     val activeSession: StateFlow<ActiveConvoySession?> = _activeSession.asStateFlow()
@@ -62,7 +73,7 @@ class ConvoyAppViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun savedCallsign(): String = prefs.getString(KEY_CALLSIGN, "").orEmpty()
 
-    fun savedDemoMode(): Boolean = prefs.getBoolean(KEY_DEMO_MODE, true)
+    fun savedDemoMode(): Boolean = prefs.getBoolean(KEY_DEMO_MODE, false)
 
     fun savedServerUrl(): String =
         prefs.getString(KEY_SERVER_URL, LobbyUiState.DEFAULT_SERVER_URL)
@@ -85,45 +96,57 @@ class ConvoyAppViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         lobbyViewModel.setSubmitting(true)
         viewModelScope.launch {
-            activeTransport?.disconnect()
-
-            val transport: ConvoyTransport = if (pending.demoMode) {
-                FakeConvoyTransport()
+            val coldStartJob = if (!pending.demoMode) {
+                launch {
+                    delay(COLD_START_HINT_DELAY_MS)
+                    lobbyViewModel.setWakingServer(true)
+                }
             } else {
-                OkHttpWebSocketTransport(baseUrl = pending.serverUrl)
+                null
             }
+            try {
+                activeTransport?.disconnect()
 
-            val sessionResult = when (pending.action) {
-                LobbyAction.CREATE -> transport.createRoom(pending.callsign)
-                LobbyAction.JOIN -> transport.joinRoom(
-                    roomCode = pending.roomCode.orEmpty(),
-                    callsign = pending.callsign,
+                val transport: ConvoyTransport = if (pending.demoMode) {
+                    FakeConvoyTransport()
+                } else {
+                    OkHttpWebSocketTransport(baseUrl = pending.serverUrl)
+                }
+
+                val sessionResult = when (pending.action) {
+                    LobbyAction.CREATE -> transport.createRoom(pending.callsign)
+                    LobbyAction.JOIN -> transport.joinRoom(
+                        roomCode = pending.roomCode.orEmpty(),
+                        callsign = pending.callsign,
+                    )
+                }
+
+                val session = sessionResult.getOrElse { err ->
+                    runCatching { transport.disconnect() }
+                    lobbyViewModel.showError(err.message ?: "Unable to connect to convoy room.")
+                    return@launch
+                }
+
+                val connectResult = transport.connect(session)
+                if (connectResult.isFailure) {
+                    val err = connectResult.exceptionOrNull()
+                    runCatching { transport.disconnect() }
+                    lobbyViewModel.showError(err?.message ?: "Failed to open convoy stream.")
+                    return@launch
+                }
+
+                activeTransport = transport
+                lobbyViewModel.setSubmitting(false)
+                val active = ActiveConvoySession(
+                    session = session,
+                    isDemoMode = pending.demoMode,
+                    hasLocationPermission = hasLocationPermission,
                 )
+                _activeSession.value = active
+                onStarted(active)
+            } finally {
+                coldStartJob?.cancel()
             }
-
-            val session = sessionResult.getOrElse { err ->
-                runCatching { transport.disconnect() }
-                lobbyViewModel.showError(err.message ?: "Unable to connect to convoy room.")
-                return@launch
-            }
-
-            val connectResult = transport.connect(session)
-            if (connectResult.isFailure) {
-                val err = connectResult.exceptionOrNull()
-                runCatching { transport.disconnect() }
-                lobbyViewModel.showError(err?.message ?: "Failed to open convoy stream.")
-                return@launch
-            }
-
-            activeTransport = transport
-            lobbyViewModel.setSubmitting(false)
-            val active = ActiveConvoySession(
-                session = session,
-                isDemoMode = pending.demoMode,
-                hasLocationPermission = hasLocationPermission,
-            )
-            _activeSession.value = active
-            onStarted(active)
         }
     }
 
@@ -157,6 +180,7 @@ class ConvoyAppViewModel(application: Application) : AndroidViewModel(applicatio
         private const val KEY_CALLSIGN = "callsign"
         private const val KEY_DEMO_MODE = "demo_mode"
         private const val KEY_SERVER_URL = "server_url"
+        private const val COLD_START_HINT_DELAY_MS = 3_000L
     }
 }
 
@@ -186,12 +210,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-        )
 
         appViewModel = ViewModelProvider(this)[ConvoyAppViewModel::class.java]
+        val systemInDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val initialIsDark = resolveIsDarkTheme(
+            mode = appViewModel.themePreferenceStore.themeMode.value,
+            isSystemInDarkTheme = systemInDark,
+        )
+        val initialBarStyle = if (initialIsDark) {
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        }
+        enableEdgeToEdge(
+            statusBarStyle = initialBarStyle,
+            navigationBarStyle = initialBarStyle,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+
         val lobbyFactory = LobbyViewModel.Factory(
             initialCallsign = appViewModel.savedCallsign(),
             initialDemoMode = appViewModel.savedDemoMode(),
@@ -201,13 +240,29 @@ class MainActivity : ComponentActivity() {
         lobbyViewModel = ViewModelProvider(this, lobbyFactory)[LobbyViewModel::class.java]
 
         setContent {
-            FindMyBroTheme {
+            val themeMode by appViewModel.themePreferenceStore.themeMode.collectAsState()
+
+            ConvoyTheme(themeMode = themeMode) {
+                val isDarkTheme = LocalIsDarkTheme.current
+                val view = LocalView.current
+                if (!view.isInEditMode) {
+                    SideEffect {
+                        val controller = WindowInsetsControllerCompat(window, view)
+                        controller.isAppearanceLightStatusBars = !isDarkTheme
+                        controller.isAppearanceLightNavigationBars = !isDarkTheme
+                    }
+                }
+
                 val active by appViewModel.activeSession.collectAsState()
                 val locationService by boundService.collectAsState()
 
-                // Keep screen awake while actively displaying the handlebar HUD.
-                DisposableEffect(active != null) {
-                    if (active != null) {
+                val currentActive = active
+                val transport = appViewModel.activeTransport
+                val isHudVisible = currentActive != null && transport != null
+
+                // Keep screen awake only while actively displaying the handlebar HUD.
+                DisposableEffect(isHudVisible) {
+                    if (isHudVisible) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     } else {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -217,11 +272,11 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val currentActive = active
-                val transport = appViewModel.activeTransport
                 if (currentActive == null || transport == null) {
                     LobbyScreen(
                         viewModel = lobbyViewModel,
+                        themeMode = themeMode,
+                        onThemeModeChange = appViewModel.themePreferenceStore::setThemeMode,
                         onExecuteAction = { pending, hasLocation ->
                             appViewModel.startSession(
                                 pending = pending,
@@ -287,7 +342,16 @@ class MainActivity : ComponentActivity() {
                             }
                     }
 
-                    HudScreen(viewModel = hudViewModel)
+                    HudScreen(
+                        viewModel = hudViewModel,
+                        themeMode = themeMode,
+                        isDarkTheme = isDarkTheme,
+                        onToggleTheme = {
+                            appViewModel.themePreferenceStore.setThemeMode(
+                                if (isDarkTheme) MapThemeMode.LIGHT else MapThemeMode.DARK,
+                            )
+                        },
+                    )
                 }
             }
         }

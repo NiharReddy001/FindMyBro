@@ -29,4 +29,13 @@ class LobbyValidatorTest {
         assertNotNull(LobbyValidator.validateServerUrl("ws://10.0.2.2:8080"))
         assertNotNull(LobbyValidator.validateServerUrl(""))
     }
+
+    @Test
+    fun friendProofLobbyDefaults() {
+        val state = LobbyUiState()
+        assertEquals("https://YOUR-RENDER-APP.onrender.com", LobbyUiState.DEFAULT_SERVER_URL)
+        assertEquals(LobbyUiState.DEFAULT_SERVER_URL, state.serverUrl)
+        assertEquals(false, state.demoModeEnabled)
+        assertNull(LobbyValidator.validateServerUrl(LobbyUiState.DEFAULT_SERVER_URL))
+    }
 }
