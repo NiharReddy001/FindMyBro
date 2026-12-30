@@ -14,7 +14,7 @@ import kotlinx.coroutines.flow.update
  */
 class LobbyViewModel(
     initialCallsign: String = "",
-    initialDemoMode: Boolean = true,
+    initialDemoMode: Boolean = false,
     initialServerUrl: String = LobbyUiState.DEFAULT_SERVER_URL,
     private val onPersistPreferences: (callsign: String, demoMode: Boolean, serverUrl: String) -> Unit = { _, _, _ -> },
 ) : ViewModel() {
@@ -128,13 +128,25 @@ class LobbyViewModel(
     }
 
     fun setSubmitting(submitting: Boolean) {
-        _uiState.update { it.copy(isSubmitting = submitting) }
+        _uiState.update {
+            it.copy(
+                isSubmitting = submitting,
+                isWakingServer = if (submitting) it.isWakingServer else false,
+            )
+        }
+    }
+
+    fun setWakingServer(waking: Boolean) {
+        _uiState.update {
+            if (it.isSubmitting) it.copy(isWakingServer = waking) else it
+        }
     }
 
     fun onLocationPermissionDenied(demoMode: Boolean) {
         _uiState.update {
             it.copy(
                 isSubmitting = false,
+                isWakingServer = false,
                 locationPermissionDenied = true,
                 generalError = if (demoMode) {
                     "Location denied — demo riders still run, without self GPS."
@@ -147,7 +159,7 @@ class LobbyViewModel(
 
     fun showError(message: String) {
         _uiState.update {
-            it.copy(isSubmitting = false, generalError = message)
+            it.copy(isSubmitting = false, isWakingServer = false, generalError = message)
         }
     }
 

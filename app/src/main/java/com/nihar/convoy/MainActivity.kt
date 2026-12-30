@@ -38,6 +38,7 @@ import com.nihar.convoy.feature.lobby.LobbyViewModel
 import com.nihar.convoy.feature.lobby.PendingLobbyAction
 import com.nihar.convoy.feature.lobby.hasLocationPermission
 import com.nihar.convoy.ui.theme.FindMyBroTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,7 +63,7 @@ class ConvoyAppViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun savedCallsign(): String = prefs.getString(KEY_CALLSIGN, "").orEmpty()
 
-    fun savedDemoMode(): Boolean = prefs.getBoolean(KEY_DEMO_MODE, true)
+    fun savedDemoMode(): Boolean = prefs.getBoolean(KEY_DEMO_MODE, false)
 
     fun savedServerUrl(): String =
         prefs.getString(KEY_SERVER_URL, LobbyUiState.DEFAULT_SERVER_URL)
@@ -85,45 +86,57 @@ class ConvoyAppViewModel(application: Application) : AndroidViewModel(applicatio
     ) {
         lobbyViewModel.setSubmitting(true)
         viewModelScope.launch {
-            activeTransport?.disconnect()
-
-            val transport: ConvoyTransport = if (pending.demoMode) {
-                FakeConvoyTransport()
+            val coldStartJob = if (!pending.demoMode) {
+                launch {
+                    delay(COLD_START_HINT_DELAY_MS)
+                    lobbyViewModel.setWakingServer(true)
+                }
             } else {
-                OkHttpWebSocketTransport(baseUrl = pending.serverUrl)
+                null
             }
+            try {
+                activeTransport?.disconnect()
 
-            val sessionResult = when (pending.action) {
-                LobbyAction.CREATE -> transport.createRoom(pending.callsign)
-                LobbyAction.JOIN -> transport.joinRoom(
-                    roomCode = pending.roomCode.orEmpty(),
-                    callsign = pending.callsign,
+                val transport: ConvoyTransport = if (pending.demoMode) {
+                    FakeConvoyTransport()
+                } else {
+                    OkHttpWebSocketTransport(baseUrl = pending.serverUrl)
+                }
+
+                val sessionResult = when (pending.action) {
+                    LobbyAction.CREATE -> transport.createRoom(pending.callsign)
+                    LobbyAction.JOIN -> transport.joinRoom(
+                        roomCode = pending.roomCode.orEmpty(),
+                        callsign = pending.callsign,
+                    )
+                }
+
+                val session = sessionResult.getOrElse { err ->
+                    runCatching { transport.disconnect() }
+                    lobbyViewModel.showError(err.message ?: "Unable to connect to convoy room.")
+                    return@launch
+                }
+
+                val connectResult = transport.connect(session)
+                if (connectResult.isFailure) {
+                    val err = connectResult.exceptionOrNull()
+                    runCatching { transport.disconnect() }
+                    lobbyViewModel.showError(err?.message ?: "Failed to open convoy stream.")
+                    return@launch
+                }
+
+                activeTransport = transport
+                lobbyViewModel.setSubmitting(false)
+                val active = ActiveConvoySession(
+                    session = session,
+                    isDemoMode = pending.demoMode,
+                    hasLocationPermission = hasLocationPermission,
                 )
+                _activeSession.value = active
+                onStarted(active)
+            } finally {
+                coldStartJob?.cancel()
             }
-
-            val session = sessionResult.getOrElse { err ->
-                runCatching { transport.disconnect() }
-                lobbyViewModel.showError(err.message ?: "Unable to connect to convoy room.")
-                return@launch
-            }
-
-            val connectResult = transport.connect(session)
-            if (connectResult.isFailure) {
-                val err = connectResult.exceptionOrNull()
-                runCatching { transport.disconnect() }
-                lobbyViewModel.showError(err?.message ?: "Failed to open convoy stream.")
-                return@launch
-            }
-
-            activeTransport = transport
-            lobbyViewModel.setSubmitting(false)
-            val active = ActiveConvoySession(
-                session = session,
-                isDemoMode = pending.demoMode,
-                hasLocationPermission = hasLocationPermission,
-            )
-            _activeSession.value = active
-            onStarted(active)
         }
     }
 
@@ -157,6 +170,7 @@ class ConvoyAppViewModel(application: Application) : AndroidViewModel(applicatio
         private const val KEY_CALLSIGN = "callsign"
         private const val KEY_DEMO_MODE = "demo_mode"
         private const val KEY_SERVER_URL = "server_url"
+        private const val COLD_START_HINT_DELAY_MS = 3_000L
     }
 }
 
@@ -205,9 +219,13 @@ class MainActivity : ComponentActivity() {
                 val active by appViewModel.activeSession.collectAsState()
                 val locationService by boundService.collectAsState()
 
-                // Keep screen awake while actively displaying the handlebar HUD.
-                DisposableEffect(active != null) {
-                    if (active != null) {
+                val currentActive = active
+                val transport = appViewModel.activeTransport
+                val isHudVisible = currentActive != null && transport != null
+
+                // Keep screen awake only while actively displaying the handlebar HUD.
+                DisposableEffect(isHudVisible) {
+                    if (isHudVisible) {
                         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     } else {
                         window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -217,8 +235,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                val currentActive = active
-                val transport = appViewModel.activeTransport
                 if (currentActive == null || transport == null) {
                     LobbyScreen(
                         viewModel = lobbyViewModel,

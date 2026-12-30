@@ -38,10 +38,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -84,6 +86,14 @@ fun LobbyScreen(
     val state by viewModel.uiState.collectAsState()
 
     var pendingAfterPermission by remember { mutableStateOf<PendingLobbyAction?>(null) }
+    var advancedExpanded by rememberSaveable { mutableStateOf(false) }
+
+    // Surface Server URL validation errors if the user collapsed Advanced / Dev.
+    LaunchedEffect(state.serverUrlError) {
+        if (state.serverUrlError != null) {
+            advancedExpanded = true
+        }
+    }
 
     // Re-check OEM battery exemption whenever returning from system Settings.
     DisposableEffect(lifecycleOwner, context) {
@@ -186,93 +196,29 @@ fun LobbyScreen(
                     style = ConvoyTypography.LabelCaption,
                 )
             }
-            Row(
-                modifier = Modifier
-                    .background(ConvoyColors.SurfaceSolid, RoundedCornerShape(999.dp))
-                    .border(1.dp, ConvoyColors.BorderHairline, RoundedCornerShape(999.dp))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Box(
+            if (state.demoModeEnabled) {
+                Row(
                     modifier = Modifier
-                        .size(8.dp)
-                        .clip(CircleShape)
-                        .background(
-                            if (state.demoModeEnabled) ConvoyColors.StatusStale else ConvoyColors.StatusLive,
+                        .background(ConvoyColors.SurfaceSolid, RoundedCornerShape(999.dp))
+                        .border(1.dp, ConvoyColors.BorderHairline, RoundedCornerShape(999.dp))
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(ConvoyColors.StatusStale),
+                    )
+                    Text(
+                        text = "DEMO",
+                        style = ConvoyTypography.LabelCaption.copy(
+                            color = ConvoyColors.TextPrimary,
+                            fontWeight = FontWeight.Bold,
                         ),
-                )
-                Text(
-                    text = if (state.demoModeEnabled) "DEMO" else "LIVE",
-                    style = ConvoyTypography.LabelCaption.copy(
-                        color = ConvoyColors.TextPrimary,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
-            }
-        }
-
-        // Dev Demo Mode segmented switch (FakeConvoyTransport vs OkHttpWebSocketTransport)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = "TRANSPORT MODE",
-                style = ConvoyTypography.LabelCaption,
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .background(ConvoyColors.SurfaceSolid, shape)
-                    .border(1.dp, ConvoyColors.BorderHairline, shape)
-                    .padding(4.dp),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                ModeSegment(
-                    label = "DEMO MODE",
-                    selected = state.demoModeEnabled,
-                    onClick = { viewModel.onDemoModeChanged(true) },
-                    modifier = Modifier.weight(1f),
-                )
-                ModeSegment(
-                    label = "LIVE SERVER",
-                    selected = !state.demoModeEnabled,
-                    onClick = { viewModel.onDemoModeChanged(false) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-            Text(
-                text = if (state.demoModeEnabled) {
-                    "Simulates 3 riders on the Hyderabad loop offline."
-                } else {
-                    "Connects via WebSocket to your convoy server."
-                },
-                style = ConvoyTypography.LabelCaption.copy(letterSpacing = 0.02.em),
-            )
-        }
-
-        // Live server URL field (visible only when Demo Mode is OFF)
-        AnimatedVisibility(visible = !state.demoModeEnabled) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "SERVER URL",
-                    style = ConvoyTypography.LabelCaption,
-                )
-                OledTextField(
-                    value = state.serverUrl,
-                    onValueChange = viewModel::onServerUrlChanged,
-                    placeholder = "https://convoy.example.com",
-                    errorText = state.serverUrlError,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Uri,
-                        imeAction = ImeAction.Next,
-                    ),
-                    textStyle = TextStyle(
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 15.sp,
-                        letterSpacing = 0.01.em,
-                        color = ConvoyColors.TextPrimary,
-                    ),
-                )
+                    )
+                }
             }
         }
 
@@ -436,6 +382,33 @@ fun LobbyScreen(
             }
         }
 
+        // Cold-start status message for Render free-tier wake-ups (> 3s in flight)
+        AnimatedVisibility(visible = state.isSubmitting && state.isWakingServer) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(ConvoyColors.SurfaceSolid, shape)
+                    .border(BorderStroke(1.dp, ConvoyColors.BorderHairline), shape)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    color = ConvoyColors.TextPrimary,
+                    strokeWidth = 2.dp,
+                )
+                Text(
+                    text = "Waking convoy server... (up to 60s on first ride)",
+                    style = TextStyle(
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = ConvoyColors.TextPrimary,
+                    ),
+                )
+            }
+        }
+
         // Inline error banner
         val generalError = state.generalError
         if (generalError != null) {
@@ -522,6 +495,122 @@ fun LobbyScreen(
                         borderColor = ConvoyColors.BorderHairline,
                         onClick = { viewModel.dismissBatteryCard() },
                     )
+                }
+            }
+        }
+
+        // Collapsed-by-default Advanced / Dev section so friends don't alter URL or Demo Mode
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(ConvoyColors.SurfaceSolid, shape)
+                .border(1.dp, ConvoyColors.BorderHairline, shape),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable { advancedExpanded = !advancedExpanded }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Advanced / Dev",
+                    style = ConvoyTypography.LabelCaption.copy(
+                        color = ConvoyColors.TextSecondary,
+                        fontWeight = FontWeight.Medium,
+                        letterSpacing = 0.04.em,
+                    ),
+                )
+                Text(
+                    text = if (advancedExpanded) "−" else "+",
+                    style = TextStyle(
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ConvoyColors.TextSecondary,
+                    ),
+                )
+            }
+
+            AnimatedVisibility(visible = advancedExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(1.dp)
+                            .background(ConvoyColors.BorderHairline),
+                    )
+
+                    // Dev Demo Mode segmented switch (FakeConvoyTransport vs OkHttpWebSocketTransport)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "TRANSPORT MODE",
+                            style = ConvoyTypography.LabelCaption,
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .background(ConvoyColors.BgPureBlack, shape)
+                                .border(1.dp, ConvoyColors.BorderHairline, shape)
+                                .padding(4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            ModeSegment(
+                                label = "LIVE SERVER",
+                                selected = !state.demoModeEnabled,
+                                onClick = { viewModel.onDemoModeChanged(false) },
+                                modifier = Modifier.weight(1f),
+                            )
+                            ModeSegment(
+                                label = "DEMO MODE",
+                                selected = state.demoModeEnabled,
+                                onClick = { viewModel.onDemoModeChanged(true) },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        Text(
+                            text = if (state.demoModeEnabled) {
+                                "Simulates 3 riders on the Hyderabad loop offline."
+                            } else {
+                                "Connects via WebSocket to your convoy server."
+                            },
+                            style = ConvoyTypography.LabelCaption.copy(letterSpacing = 0.02.em),
+                        )
+                    }
+
+                    // Server URL field
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "SERVER URL",
+                            style = ConvoyTypography.LabelCaption,
+                        )
+                        OledTextField(
+                            value = state.serverUrl,
+                            onValueChange = viewModel::onServerUrlChanged,
+                            placeholder = LobbyUiState.DEFAULT_SERVER_URL,
+                            errorText = state.serverUrlError,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Uri,
+                                imeAction = ImeAction.Done,
+                            ),
+                            keyboardActions = KeyboardActions(
+                                onDone = { focusManager.clearFocus() },
+                            ),
+                            textStyle = TextStyle(
+                                fontWeight = FontWeight.Medium,
+                                fontSize = 15.sp,
+                                letterSpacing = 0.01.em,
+                                color = ConvoyColors.TextPrimary,
+                            ),
+                        )
+                    }
                 }
             }
         }

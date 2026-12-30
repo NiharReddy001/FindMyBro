@@ -59,6 +59,14 @@ class OkHttpWebSocketTransport(
     private val lock = Any()
     private val normalizedBaseUrl: String = baseUrl.trimEnd('/')
 
+    // Separate REST client sharing the pool/dispatcher with 65s timeouts for Render free-tier cold starts.
+    // The WebSocket client retains readTimeout = 0 and pingInterval = 20s untouched.
+    internal val restHttpClient: OkHttpClient = okHttpClient.newBuilder()
+        .connectTimeout(ROOM_HTTP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(ROOM_HTTP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .writeTimeout(ROOM_HTTP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
+
     private val _connectionHealth = MutableStateFlow(ConnectionHealth.DISCONNECTED)
     override val connectionHealth: StateFlow<ConnectionHealth> = _connectionHealth.asStateFlow()
 
@@ -584,7 +592,7 @@ class OkHttpWebSocketTransport(
             .build()
 
         try {
-            okHttpClient.newCall(request).execute().use { response ->
+            restHttpClient.newCall(request).execute().use { response ->
                 val rawBody = response.body.string()
                 if (!response.isSuccessful) {
                     val serverMessage = runCatching {
@@ -656,6 +664,7 @@ class OkHttpWebSocketTransport(
     companion object {
         private const val WS_LOG_TAG = "ConvoyWS"
         private const val NORMAL_CLOSURE_CODE = 1000
+        internal const val ROOM_HTTP_TIMEOUT_SECONDS = 65L
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         fun defaultOkHttpClient(): OkHttpClient = OkHttpClient.Builder()

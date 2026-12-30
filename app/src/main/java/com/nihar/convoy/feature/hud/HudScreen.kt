@@ -462,9 +462,9 @@ private fun copyAndShareRoomCode(context: Context, roomCode: String) {
 
     val shareIntent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, "Join my FindMyBro convoy with code: $roomCode")
+        putExtra(Intent.EXTRA_TEXT, "Join my Convoy ride — Room Code: $roomCode")
     }
     runCatching {
-        context.startActivity(Intent.createChooser(shareIntent, "Share convoy code"))
+        context.startActivity(Intent.createChooser(shareIntent, "Share Convoy invite"))
     }
 }

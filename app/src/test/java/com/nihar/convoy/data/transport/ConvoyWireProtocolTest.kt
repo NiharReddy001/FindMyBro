@@ -455,4 +455,41 @@ class ConvoyWireProtocolTest {
         fake.leaveRoom().getOrThrow()
         assertNull(fake.roomState.value)
     }
+
+    @Test
+    fun webSocketUrlConversionAndColdStartTimeouts() {
+        val wsClient = OkHttpWebSocketTransport.defaultOkHttpClient()
+        assertEquals(0, wsClient.readTimeoutMillis)
+        assertEquals(20_000, wsClient.pingIntervalMillis)
+
+        val transport = OkHttpWebSocketTransport(
+            baseUrl = "https://YOUR-RENDER-APP.onrender.com/",
+            okHttpClient = wsClient,
+        )
+        assertEquals(65_000, transport.restHttpClient.connectTimeoutMillis)
+        assertEquals(65_000, transport.restHttpClient.readTimeoutMillis)
+        assertEquals(65_000, transport.restHttpClient.writeTimeoutMillis)
+
+        val renderSession = RoomSession(
+            roomCode = "K7M2P9",
+            riderId = "self-1",
+            callsign = "NIHAR",
+            isLeader = true,
+            wsToken = "tok",
+            serverUrl = "https://YOUR-RENDER-APP.onrender.com/",
+        )
+        assertEquals(
+            "wss://your-render-app.onrender.com/v1/ws?roomCode=K7M2P9",
+            transport.buildWebSocketUrl(renderSession),
+        )
+
+        val localSession = renderSession.copy(serverUrl = "http://127.0.0.1:8080")
+        assertEquals(
+            "ws://127.0.0.1:8080/v1/ws?roomCode=K7M2P9",
+            transport.buildWebSocketUrl(localSession),
+        )
+
+        val invalidSession = renderSession.copy(serverUrl = "ftp://invalid.example.com")
+        assertNull(transport.buildWebSocketUrl(invalidSession))
+    }
 }
