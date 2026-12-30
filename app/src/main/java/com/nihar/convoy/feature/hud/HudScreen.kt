@@ -49,6 +49,8 @@ import com.nihar.convoy.R
 import com.nihar.convoy.core.model.ConvoyConstants
 import com.nihar.convoy.core.model.PresenceStatus
 import com.nihar.convoy.ui.theme.ConvoyColors
+import com.nihar.convoy.ui.theme.LocalIsDarkTheme
+import com.nihar.convoy.ui.theme.MapThemeMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -62,10 +64,14 @@ import kotlinx.coroutines.launch
  * - 4-button glove-friendly bottom quick-signal dock
  * - Pure black Rider List sheet with Hold-1.2s-to-Leave bar
  */
+@Suppress("UNUSED_PARAMETER")
 @Composable
 fun HudScreen(
     viewModel: HudViewModel,
     modifier: Modifier = Modifier,
+    themeMode: MapThemeMode = MapThemeMode.AUTO,
+    isDarkTheme: Boolean = LocalIsDarkTheme.current,
+    onToggleTheme: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current

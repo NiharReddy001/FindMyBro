@@ -5,8 +5,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.BatteryManager
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.view.WindowManager
@@ -16,10 +18,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -37,7 +42,11 @@ import com.nihar.convoy.feature.lobby.LobbyUiState
 import com.nihar.convoy.feature.lobby.LobbyViewModel
 import com.nihar.convoy.feature.lobby.PendingLobbyAction
 import com.nihar.convoy.feature.lobby.hasLocationPermission
-import com.nihar.convoy.ui.theme.FindMyBroTheme
+import com.nihar.convoy.ui.theme.ConvoyTheme
+import com.nihar.convoy.ui.theme.LocalIsDarkTheme
+import com.nihar.convoy.ui.theme.MapThemeMode
+import com.nihar.convoy.ui.theme.ThemePreferenceStore
+import com.nihar.convoy.ui.theme.resolveIsDarkTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -54,6 +63,7 @@ class ConvoyAppViewModel(application: Application) : AndroidViewModel(applicatio
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     val audioCueManager = ConvoyAudioCueManager(application)
+    val themePreferenceStore = ThemePreferenceStore(application)
 
     private val _activeSession = MutableStateFlow<ActiveConvoySession?>(null)
     val activeSession: StateFlow<ActiveConvoySession?> = _activeSession.asStateFlow()
@@ -200,12 +210,27 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
-        )
 
         appViewModel = ViewModelProvider(this)[ConvoyAppViewModel::class.java]
+        val systemInDark = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+        val initialIsDark = resolveIsDarkTheme(
+            mode = appViewModel.themePreferenceStore.themeMode.value,
+            isSystemInDarkTheme = systemInDark,
+        )
+        val initialBarStyle = if (initialIsDark) {
+            SystemBarStyle.dark(Color.TRANSPARENT)
+        } else {
+            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+        }
+        enableEdgeToEdge(
+            statusBarStyle = initialBarStyle,
+            navigationBarStyle = initialBarStyle,
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+
         val lobbyFactory = LobbyViewModel.Factory(
             initialCallsign = appViewModel.savedCallsign(),
             initialDemoMode = appViewModel.savedDemoMode(),
@@ -215,7 +240,19 @@ class MainActivity : ComponentActivity() {
         lobbyViewModel = ViewModelProvider(this, lobbyFactory)[LobbyViewModel::class.java]
 
         setContent {
-            FindMyBroTheme {
+            val themeMode by appViewModel.themePreferenceStore.themeMode.collectAsState()
+
+            ConvoyTheme(themeMode = themeMode) {
+                val isDarkTheme = LocalIsDarkTheme.current
+                val view = LocalView.current
+                if (!view.isInEditMode) {
+                    SideEffect {
+                        val controller = WindowInsetsControllerCompat(window, view)
+                        controller.isAppearanceLightStatusBars = !isDarkTheme
+                        controller.isAppearanceLightNavigationBars = !isDarkTheme
+                    }
+                }
+
                 val active by appViewModel.activeSession.collectAsState()
                 val locationService by boundService.collectAsState()
 
@@ -238,6 +275,8 @@ class MainActivity : ComponentActivity() {
                 if (currentActive == null || transport == null) {
                     LobbyScreen(
                         viewModel = lobbyViewModel,
+                        themeMode = themeMode,
+                        onThemeModeChange = appViewModel.themePreferenceStore::setThemeMode,
                         onExecuteAction = { pending, hasLocation ->
                             appViewModel.startSession(
                                 pending = pending,
@@ -303,7 +342,16 @@ class MainActivity : ComponentActivity() {
                             }
                     }
 
-                    HudScreen(viewModel = hudViewModel)
+                    HudScreen(
+                        viewModel = hudViewModel,
+                        themeMode = themeMode,
+                        isDarkTheme = isDarkTheme,
+                        onToggleTheme = {
+                            appViewModel.themePreferenceStore.setThemeMode(
+                                if (isDarkTheme) MapThemeMode.LIGHT else MapThemeMode.DARK,
+                            )
+                        },
+                    )
                 }
             }
         }
