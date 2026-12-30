@@ -301,6 +301,72 @@ object ConvoyIcons {
         }
     }
 
+    val Sun: ImageVector by lazy {
+        strokeIcon("Sun") {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                // Center sun disc
+                moveTo(12f, 8f)
+                arcToRelative(4f, 4f, 0f, true, false, 0.01f, 0f)
+                // Cardinal & diagonal rays
+                moveTo(12f, 2.5f)
+                lineTo(12f, 4.8f)
+                moveTo(12f, 19.2f)
+                lineTo(12f, 21.5f)
+                moveTo(2.5f, 12f)
+                lineTo(4.8f, 12f)
+                moveTo(19.2f, 12f)
+                lineTo(21.5f, 12f)
+                moveTo(5.3f, 5.3f)
+                lineTo(6.9f, 6.9f)
+                moveTo(17.1f, 17.1f)
+                lineTo(18.7f, 18.7f)
+                moveTo(18.7f, 5.3f)
+                lineTo(17.1f, 6.9f)
+                moveTo(6.9f, 17.1f)
+                lineTo(5.3f, 18.7f)
+            }
+        }
+    }
+
+    val Moon: ImageVector by lazy {
+        strokeIcon("Moon") {
+            path(
+                fill = null,
+                stroke = SolidColor(Color.White),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(20.5f, 13.0f)
+                arcTo(
+                    horizontalEllipseRadius = 8.5f,
+                    verticalEllipseRadius = 8.5f,
+                    theta = 0f,
+                    isMoreThanHalf = true,
+                    isPositiveArc = true,
+                    x1 = 11.0f,
+                    y1 = 3.5f,
+                )
+                arcTo(
+                    horizontalEllipseRadius = 6.6f,
+                    verticalEllipseRadius = 6.6f,
+                    theta = 0f,
+                    isMoreThanHalf = false,
+                    isPositiveArc = false,
+                    x1 = 20.5f,
+                    y1 = 13.0f,
+                )
+                close()
+            }
+        }
+    }
+
     private inline fun strokeIcon(
         name: String,
         builder: ImageVector.Builder.() -> Unit,

@@ -9,9 +9,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -36,7 +34,6 @@ import com.google.android.gms.maps.CameraUpdateFactory
 import com.google.android.gms.maps.model.CameraPosition
 import com.google.android.gms.maps.model.LatLng
 import com.google.android.gms.maps.model.LatLngBounds
-import com.google.android.gms.maps.model.MapStyleOptions
 import com.google.maps.android.compose.CameraMoveStartedReason
 import com.google.maps.android.compose.ComposeMapColorScheme
 import com.google.maps.android.compose.GoogleMap
@@ -45,26 +42,23 @@ import com.google.maps.android.compose.MapUiSettings
 import com.google.maps.android.compose.Marker
 import com.google.maps.android.compose.rememberCameraPositionState
 import com.google.maps.android.compose.rememberUpdatedMarkerState
-import com.nihar.convoy.R
 import com.nihar.convoy.core.model.ConvoyConstants
 import com.nihar.convoy.core.model.PresenceStatus
-import com.nihar.convoy.ui.theme.ConvoyColors
+import com.nihar.convoy.ui.theme.ConvoyTheme
 import com.nihar.convoy.ui.theme.LocalIsDarkTheme
 import com.nihar.convoy.ui.theme.MapThemeMode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Full-bleed Monochrome OLED Convoy HUD (`docs/DESIGN.md`):
- * - Dark no-POI Google Map (`R.raw.map_style_dark`)
- * - 1000ms interpolated directional rider chevrons (`LIVE`/`STALE`/`LOST`)
+ * Full-bleed Google Maps-style Convoy HUD (`docs/DESIGN.md`):
+ * - Native `ComposeMapColorScheme` (LIGHT / DARK / FOLLOW_SYSTEM) with `mapStyleOptions = null`
+ * - Theme-adaptive self navigation puck, directional teammate chevrons, and upright callsign badges
+ * - Measured `WindowInsets` & `GoogleMap(contentPadding)` keeping map framing clear of HUD chrome
  * - Edge-clamped off-screen rider pointers with tap-to-focus
- * - 6s transient signal banner
- * - Top telemetry strip, bottom-left 44sp tabular speed pill, right thumb-rail camera button
- * - 4-button glove-friendly bottom quick-signal dock
- * - Pure black Rider List sheet with Hold-1.2s-to-Leave bar
+ * - 6s transient signal banner, tabular 44sp speed pill, right thumb-rail camera / RECENTER pill
+ * - 4-button glove-friendly bottom quick-signal dock & Rider List modal sheet with Hold-1.2s-to-Leave
  */
-@Suppress("UNUSED_PARAMETER")
 @Composable
 fun HudScreen(
     viewModel: HudViewModel,
@@ -77,29 +71,41 @@ fun HudScreen(
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val state by viewModel.uiState.collectAsState()
+    val colors = ConvoyTheme.colors
 
     var mapSize by remember { mutableStateOf(IntSize.Zero) }
     var isMapLoaded by remember { mutableStateOf(false) }
     var copiedRecently by remember { mutableStateOf(false) }
 
-    val mapProperties = remember(context) {
+    // Dynamically measured rendered heights (including statusBarsPadding / navigationBarsPadding).
+    var topBarHeightDp by remember { mutableStateOf(104.dp) }
+    var bottomDockHeightDp by remember { mutableStateOf(88.dp) }
+
+    val mapColorScheme = when (themeMode) {
+        MapThemeMode.LIGHT -> ComposeMapColorScheme.LIGHT
+        MapThemeMode.DARK -> ComposeMapColorScheme.DARK
+        MapThemeMode.AUTO -> ComposeMapColorScheme.FOLLOW_SYSTEM
+    }
+
+    // CRITICAL: Keep mapStyleOptions = null so native ComposeMapColorScheme styles Light/Dark tiles.
+    val mapProperties = remember {
         MapProperties(
-            mapStyleOptions = MapStyleOptions.loadRawResourceStyle(context, R.raw.map_style_dark),
+            mapStyleOptions = null,
             isBuildingEnabled = false,
             isIndoorEnabled = false,
-            isMyLocationEnabled = false, // Custom monochrome chevron rendered for self
+            isMyLocationEnabled = false,
             isTrafficEnabled = false,
         )
     }
     val mapUiSettings = remember {
         MapUiSettings(
-            compassEnabled = false,
+            compassEnabled = true,
             indoorLevelPickerEnabled = false,
             mapToolbarEnabled = false,
             myLocationButtonEnabled = false,
             rotationGesturesEnabled = true,
             scrollGesturesEnabled = true,
-            tiltGesturesEnabled = false,
+            tiltGesturesEnabled = true,
             zoomControlsEnabled = false,
             zoomGesturesEnabled = true,
         )
@@ -114,7 +120,7 @@ fun HudScreen(
         )
     }
 
-    // Track 1000ms interpolation tracks per rider ID.
+    // Track 1000ms shortest-arc interpolation tracks per rider ID.
     val interpolationTracks = remember { mutableStateMapOf<String, RiderInterpolator.Track>() }
     var frameClockMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -154,7 +160,7 @@ fun HudScreen(
         }
     }
 
-    // Detect manual map pan/zoom and switch camera button to high-contrast RECENTER pill.
+    // Detect manual map pan/zoom and switch camera button to prominent RECENTER pill.
     LaunchedEffect(cameraPositionState.isMoving, cameraPositionState.cameraMoveStartedReason) {
         if (cameraPositionState.isMoving &&
             cameraPositionState.cameraMoveStartedReason == CameraMoveStartedReason.GESTURE
@@ -187,14 +193,15 @@ fun HudScreen(
                     val p = cmd.points.first()
                     runCatching {
                         cameraPositionState.animate(
-                            update = CameraUpdateFactory.newLatLngZoom(LatLng(p.lat, p.lng), 15f),
+                            update = CameraUpdateFactory.newLatLngZoom(LatLng(p.lat, p.lng), 16f),
                             durationMs = 600,
                         )
                     }
                 } else if (cmd.points.size >= 2) {
                     val boundsBuilder = LatLngBounds.builder()
                     cmd.points.forEach { boundsBuilder.include(LatLng(it.lat, it.lng)) }
-                    val padPx = with(density) { 88.dp.roundToPx() }
+                    // Extra margin inside contentPadding viewport keeps outermost chevrons/badges clear.
+                    val padPx = with(density) { 48.dp.roundToPx() }
                     runCatching {
                         cameraPositionState.animate(
                             update = CameraUpdateFactory.newLatLngBounds(boundsBuilder.build(), padPx),
@@ -240,17 +247,16 @@ fun HudScreen(
         }
     }
 
-    val topChromeHeightDp = 76.dp
-    val bottomDockHeightDp = 69.dp
-    val edgeInsetPx = with(density) { 24.dp.toPx() }
-    val topSafePx = with(density) { (topChromeHeightDp + 36.dp).toPx() }
-    val bottomSafePx = (mapSize.height - with(density) { (bottomDockHeightDp + 84.dp).toPx() })
+    // Safe viewport rectangle for off-screen edge pointers (clears top bar, speed pill, right rail, bottom dock).
+    val edgeInsetDp = 16.dp
+    val edgeInsetPx = with(density) { edgeInsetDp.toPx() }
+    val topSafePx = with(density) { (topBarHeightDp + 12.dp).toPx() }
+    val bottomSafePx = (mapSize.height - with(density) { (bottomDockHeightDp + 96.dp).toPx() })
         .coerceAtLeast(topSafePx + 1f)
 
-    // Compute off-screen edge pointers dynamically as camera pans/zooms or riders move.
     val projection = if (isMapLoaded) cameraPositionState.projection else null
     @Suppress("UNUSED_EXPRESSION")
-    cameraPositionState.position // subscribe to camera position changes for live edge clamping
+    cameraPositionState.position // subscribe to camera moves for live edge clamping
 
     val offScreenPointers = remember(
         projection,
@@ -313,9 +319,9 @@ fun HudScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(ConvoyColors.BgPureBlack),
+            .background(colors.canvasBg),
     ) {
-        // 1. Center Full-Bleed Dark Google Map
+        // Full-bleed Google Map with native Light/Dark/Auto scheme & dynamic contentPadding
         GoogleMap(
             modifier = Modifier
                 .fillMaxSize()
@@ -323,8 +329,8 @@ fun HudScreen(
             cameraPositionState = cameraPositionState,
             properties = mapProperties,
             uiSettings = mapUiSettings,
-            mapColorScheme = ComposeMapColorScheme.DARK,
-            contentPadding = PaddingValues(top = topChromeHeightDp, bottom = bottomDockHeightDp),
+            mapColorScheme = mapColorScheme,
+            contentPadding = PaddingValues(top = topBarHeightDp, bottom = bottomDockHeightDp),
             onMapLoaded = { isMapLoaded = true },
         ) {
             state.riders.forEach { rider ->
@@ -334,13 +340,13 @@ fun HudScreen(
                         ?: InterpolatedPose(rider.lat, rider.lng, rider.bearingDeg)
                     val latLng = LatLng(pose.lat, pose.lng)
                     val zIndex = when {
-                        rider.isSelf -> 4f
-                        rider.presence == PresenceStatus.LIVE -> 3f
-                        rider.presence == PresenceStatus.STALE -> 2f
+                        rider.isSelf -> 3f
+                        rider.presence == PresenceStatus.LIVE -> 2f
+                        rider.presence == PresenceStatus.STALE -> 1.5f
                         else -> 1f
                     }
 
-                    // Rotated high-contrast directional chevron
+                    // Self navigation puck or rotated high-contrast teammate directional chevron
                     val chevronState = rememberUpdatedMarkerState(position = latLng)
                     Marker(
                         state = chevronState,
@@ -348,27 +354,36 @@ fun HudScreen(
                         anchor = Offset(0.5f, 0.5f),
                         flat = true,
                         rotation = pose.bearingDeg.toFloat(),
-                        icon = remember(rider.isSelf, rider.presence) {
-                            markerFactory.chevronFor(rider.isSelf, rider.presence)
+                        icon = remember(rider.isSelf, rider.presence, rider.isLeader, isDarkTheme) {
+                            markerFactory.chevronFor(
+                                isSelf = rider.isSelf,
+                                presence = rider.presence,
+                                isLeader = rider.isLeader,
+                                isDarkTheme = isDarkTheme,
+                            )
                         },
                         zIndex = zIndex,
-                        title = rider.callsign,
                         onClick = {
                             viewModel.onFocusRider(rider.riderId)
                             true
                         },
                     )
 
-                    // Upright callsign pill anchored above teammate chevron (never flips upside down)
+                    // Upright non-rotated callsign badge paired above teammate chevron
                     if (!rider.isSelf) {
                         val labelState = rememberUpdatedMarkerState(position = latLng)
                         Marker(
                             state = labelState,
                             contentDescription = "${rider.callsign} label",
-                            anchor = Offset(0.5f, 1.0f),
+                            anchor = Offset(0.5f, 1.35f),
                             flat = false,
-                            icon = remember(rider.callsign, rider.presence, rider.isLeader) {
-                                markerFactory.labelFor(rider.callsign, rider.presence, rider.isLeader)
+                            icon = remember(rider.callsign, rider.presence, rider.isLeader, isDarkTheme) {
+                                markerFactory.labelFor(
+                                    callsign = rider.callsign,
+                                    presence = rider.presence,
+                                    isLeader = rider.isLeader,
+                                    isDarkTheme = isDarkTheme,
+                                )
                             },
                             zIndex = zIndex + 0.1f,
                             onClick = {
@@ -381,70 +396,81 @@ fun HudScreen(
             }
         }
 
-        // 2. Edge-clamped Off-Screen Rider Pointers (24dp inner frame edge)
+        // Zone 3: Off-Screen Edge Pointers clamped inside safe viewport
         OffScreenPointerOverlay(
             pointers = offScreenPointers,
-            edgeInsetDp = 24.dp,
+            edgeInsetDp = edgeInsetDp,
             topSafePx = topSafePx,
             bottomSafePx = bottomSafePx,
             onPointerClick = viewModel::onFocusRider,
         )
 
-        // 3. Top Telemetry Strip (56dp height, safe-area padded)
+        // Zone 1: Top Telemetry Strip (measured for GoogleMap contentPadding.top)
         TopTelemetryStrip(
             liveCount = state.liveRiderCount,
             totalCount = state.totalRiderCount,
             spreadMeters = state.spreadMeters,
             roomCode = state.roomCode,
             isEcoThermal = state.isEcoThermal,
+            isDarkTheme = isDarkTheme,
             isMuted = state.isMuted,
             connectionHealth = state.connectionHealth,
             isDemoMode = state.isDemoMode,
             copiedRecently = copiedRecently,
             onOpenRiderSheet = viewModel::onOpenRiderSheet,
             onShareRoomCode = shareRoom,
+            onToggleTheme = onToggleTheme,
             onToggleMute = viewModel::onToggleMute,
-            modifier = Modifier.align(Alignment.TopCenter),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .onSizeChanged { size ->
+                    if (size.height > 0) {
+                        topBarHeightDp = with(density) { size.height.toDp() }
+                    }
+                },
         )
 
-        // 4. Transient 6s Signal Banner below top strip
+        // Zone 2: Transient 6s Signal Banner centered 8dp below Top Telemetry Strip
         TransientSignalBanner(
             banner = state.activeBanner,
             onClick = viewModel::onBannerTapped,
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(top = 68.dp, start = 16.dp, end = 16.dp),
+                .padding(top = topBarHeightDp + 8.dp, start = 16.dp, end = 16.dp),
         )
 
-        // 5. Bottom-Left 44sp Tabular Speed Pill + Cardinal Heading (floating above dock)
+        // Zone 4: Bottom-Left Speed Pill (12dp above measured Bottom Dock)
         SpeedHeadingPill(
             speedMps = state.selfSpeedMps,
             headingLabel = state.selfHeadingLabel,
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .navigationBarsPadding()
                 .padding(start = 12.dp, bottom = bottomDockHeightDp + 12.dp),
         )
 
-        // 6. Right Thumb Rail: 56dp Camera Mode button (FOLLOW / ALL / RECENTER pill)
+        // Zone 5: Right Thumb Rail Camera Mode / RECENTER pill (12dp above measured Bottom Dock)
         CameraModeControl(
             cameraMode = state.cameraMode,
             onClick = viewModel::onCameraModeButtonTap,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
                 .padding(end = 12.dp, bottom = bottomDockHeightDp + 12.dp),
         )
 
-        // 7. Bottom 4-Button Glove-Friendly Quick-Signal Dock (FUEL, STOP, HAZARD, WAIT)
+        // Zone 6: Bottom Quick-Signal Dock (measured for GoogleMap contentPadding.bottom)
         QuickSignalDock(
             lastSentSignalType = state.lastSentSignalType,
             onSendSignal = viewModel::onSendSignal,
-            modifier = Modifier.align(Alignment.BottomCenter),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .onSizeChanged { size ->
+                    if (size.height > 0) {
+                        bottomDockHeightDp = with(density) { size.height.toDp() }
+                    }
+                },
         )
 
-        // 8. Pure Black OLED Rider List Sheet with Hold-1.2s-to-Leave Bar
+        // Zone 7: Rider List & Controls Modal Bottom Sheet
         RiderListSheet(
             visible = state.isRiderSheetOpen,
             roomCode = state.roomCode,
